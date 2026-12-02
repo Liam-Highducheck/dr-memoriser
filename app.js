@@ -6,7 +6,8 @@
   // review gaps by level. A miss goes back to level 0, a fast optimal answer moves up one.
   const STEPS = [1, 10, 60, 480, 1440, 4320, 10080, 23040, 50400].map((m) => m * MIN);
   const LEARNING_AT_ONCE = 8;
-  const DEFAULTS = { cls: "4c4e", len: 4, type: "all", upto: false, mode: "review", target: 10, showLen: false, auto: false, back: false, showScr: false, tap: false, randDR: true, randMirror: false, randUD: false };
+  const DEFAULTS = { cls: "4c4e", len: 4, type: "all", upto: false, mode: "review", target: 10, showLen: false, auto: false, back: false, showScr: false, tap: false, randDR: true, randMirror: false, randUD: false,
+    app: "custom", algs: "", finish: "", after: "", order: "shuffle" };
   const S = { ...DEFAULTS };
 
   // ---- load cases, open storage
@@ -19,7 +20,10 @@
   if ((loaded.v || 0) < 2) { S.randDR = true; S.showScr = false; }   // v2: random DR moves on by default, scramble text hidden
   if ((loaded.v || 0) < 3) S.auto = false;   // v3: no automatic next case after a fast answer
   if ((loaded.v || 0) < 4) S.showLen = false;   // v4: the hint bar starts closed
-  S.v = 4;
+  if (loaded.v && loaded.v < 5) S.app = "dr";   // v5: custom alg sets. Someone already using the app stays on DR.
+  S.v = 5;
+  const isDR = () => S.app === "dr";
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let prog = st.progress;
   // k.t = 1: some optimal solution is class-keeping setup moves then the class's shortest trigger. k.t = 0: every optimal
   // solution has an R/L quarter turn before that, which changes the class (the rzp breaks).
@@ -30,7 +34,7 @@
     k.id = String(k.id);
     minLen[k.c] = Math.min(minLen[k.c] ?? 99, k.m);
   }
-  const label = (k) => `${k.t ? "T" : "B"}${k.no}`;
+  const label = (k) => (k.alg ? `#${k.no}` : `${k.t ? "T" : "B"}${k.no}`);
   const isTrigger = (moves, min) => { const i = moves.findIndex((t) => /^[RL]'?$/.test(t)); return i >= moves.length - min; };
   const classes = [...new Set(CASES.map((k) => k.c))];
   const caseById = new Map(CASES.map((k) => [k.id, k]));
@@ -122,8 +126,68 @@
     $("len").value = S.len;
   }
   function buildSet() {
+    if (!isDR()) { set = CUSTOM; $("c-count").textContent = `${set.length} alg${set.length === 1 ? "" : "s"}`; return; }
     set = pool().filter((k) => (S.upto ? k.m <= S.len : k.m === S.len));
     $("set-count").textContent = `${set.length} case${set.length === 1 ? "" : "s"}`;
+  }
+
+  // ---- custom alg sets. A case's id comes from its moves, so progress follows an alg through edits of the list.
+  let CUSTOM = [], customById = new Map(), FIN = null, AFT = null, deck = [], dpos = 0, opos = 0;
+  const hashId = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return "a:" + (h >>> 0).toString(36); };
+  function compileCustom(algs, finish, after) {
+    const errors = [], cases = [], ids = new Set();
+    algs.split("\n").forEach((line, i) => {
+      const cut = line.indexOf("//"), moves = (cut < 0 ? line : line.slice(0, cut)).trim(), name = cut < 0 ? "" : line.slice(cut + 2).trim();
+      if (!moves) return;
+      const seq = Cube3.parseSeq(moves);
+      if (seq.error) return errors.push(`Line ${i + 1}: ${seq.error}`);
+      if (!seq.length) return errors.push(`Line ${i + 1}: the moves cancel out`);
+      const alg = Cube3.text(seq), id = hashId(alg);
+      if (ids.has(id)) return;
+      ids.add(id); cases.push({ id, alg, seq, name, no: cases.length + 1 });
+    });
+    const fin = Cube3.compile(finish), aft = Cube3.compile(after);
+    if (fin.error) errors.push(`Finish state: ${fin.error}`);
+    if (aft.error) errors.push(`After the case: ${aft.error}`);
+    return { errors, cases, fin, aft };
+  }
+  function useCustom(r) { CUSTOM = r.cases; customById = new Map(CUSTOM.map((k) => [k.id, k])); FIN = r.fin; AFT = r.aft; deck = []; dpos = 0; opos = 0; }
+  {
+    const r = compileCustom(S.algs, S.finish, S.after);
+    if (r.errors.length) { r.fin = r.fin.error ? Cube3.compile("") : r.fin; r.aft = r.aft.error ? Cube3.compile("") : r.aft; }
+    useCustom(r);
+  }
+  const finishNote = (fin) => !(S.finish || "").trim() ? "Finish state: solved." : fin.exact
+    ? `Finish state: ${fin.size} position${fin.size === 1 ? "" : "s"}, any of them counts as done.`
+    : "Finish state: too many positions to list, so only the one drawn for each case counts as done when you turn the cube.";
+  function openEditor(open) {
+    $("editor").hidden = !open; $("edit-algs").setAttribute("aria-expanded", String(open));
+    if (open) { $("algs").value = S.algs; $("finish").value = S.finish; $("after").value = S.after; $("editor-msg").textContent = CUSTOM.length ? finishNote(FIN) : ""; $("editor-msg").className = "note"; }
+  }
+  $("edit-algs").addEventListener("click", () => openEditor($("editor").hidden));
+  $("cancel-algs").addEventListener("click", () => openEditor(false));
+  $("save-algs").addEventListener("click", () => {
+    const msg = $("editor-msg");
+    msg.textContent = "Checking…"; msg.className = "note";
+    setTimeout(() => {
+      const r = compileCustom($("algs").value, $("finish").value, $("after").value);
+      if (r.errors.length) { msg.textContent = r.errors.slice(0, 6).join(" · "); msg.className = "note err"; return; }
+      if (!r.cases.length) { msg.textContent = "Add at least one algorithm."; msg.className = "note err"; return; }
+      S.algs = $("algs").value; S.finish = $("finish").value; S.after = $("after").value;
+      useCustom(r); openEditor(false); changeSet();
+      status(`Saved ${r.cases.length} alg${r.cases.length === 1 ? "" : "s"}. ${finishNote(FIN)}`, "info");
+    }, 20);
+  });
+  function pickCustom() {
+    const n = set.length, last = cur && cur.k;
+    if (S.order === "review") return pickReview();
+    if (S.order === "order") return set[opos++ % n];
+    if (S.order === "random") { let k; do k = set[Math.floor(Math.random() * n)]; while (n > 1 && k === last); return k; }
+    if (dpos >= deck.length) {   // shuffle: every alg once, then a new order that doesn't start with the one just shown
+      deck = shuffle(set.slice()); dpos = 0;
+      if (n > 1 && deck[0] === last) [deck[0], deck[n - 1]] = [deck[n - 1], deck[0]];
+    }
+    return deck[dpos++];
   }
   const stateOf = (k) => { const r = prog[k.id]; return !r ? "new" : r.box <= 1 ? "learn" : r.box <= 3 ? "young" : "known"; };
 
@@ -176,6 +240,18 @@
   let hintOpen = false;
   function setup(k) {
     clearTimeout(advance);
+    if (k.alg) {   // custom: a random finish state, the alg undone, then the "after" moves
+      const F = FIN.draw().seq, seq = Cube3.simplify([...F, ...Cube3.invert(k.seq), ...AFT.draw().seq]);
+      const scr = Cube3.text(seq), g = Cube3.applySeq(Cube3.SOLVED, seq);
+      const home = Cube3.keyOf(Cube3.applySeq(Cube3.SOLVED, F));
+      const goal = FIN.exact ? FIN.has : (s) => Cube3.keyOf(s) === home;
+      cur = { k, g, scr, goal, fromList: false };
+      player.experimentalSetupAlg = scr; player.alg = ""; player.jumpToStart();
+      mine = []; renderMoves(); hintOpen = S.showLen;
+      $("scramble").textContent = scr;
+      $("sols").innerHTML = ""; status("", "");
+      return;
+    }
     let alg = k.s;
     if (S.randMirror) alg = mirrorAlg(alg, [0, 1, 2].map(() => Math.random() < 0.5));
     let setup = C.names(C.invertSeq(C.parse(alg)));
@@ -207,7 +283,7 @@
     phase = "solve"; t0 = performance.now(); frozen = 0;
     showCase(); renderActions(); renderSet();
   }
-  function studySolutions() { if (phase === "study") { showSolutions(); status("Optimal solutions. Tap one to play it on the cube.", "info"); } }
+  function studySolutions() { if (phase === "study") { showSolutions(); status(isDR() ? "Optimal solutions. Tap one to play it on the cube." : "Tap the alg to play it on the cube.", "info"); } }
   // Nothing is shown or timed until Start (or Next) is pressed, e.g. after changing the class, length or mode.
   function idle() {
     clearTimeout(advance);
@@ -215,12 +291,15 @@
     player.experimentalSetupAlg = ""; player.alg = ""; player.jumpToStart();
     $("timer").textContent = "0.0s"; $("timer").classList.remove("over");
     $("hintbar").disabled = true; $("hintbar").setAttribute("aria-expanded", "false");
-    $("case-name").textContent = "Ready"; $("case-opt").textContent = `${set.length} case${set.length === 1 ? "" : "s"}, press Start`;
+    $("case-name").textContent = "Ready";
+    $("case-opt").textContent = isDR() ? `${set.length} case${set.length === 1 ? "" : "s"}, press Start`
+      : set.length ? `${set.length} alg${set.length === 1 ? "" : "s"}, press Start` : "add algorithms with Edit algs";
     $("scramble").textContent = ""; $("sols").innerHTML = ""; status("", "");
     renderActions(); renderSet();
   }
   function nextCase() {
-    if (!set.length) return;
+    if (!set.length) { if (!isDR()) openEditor(true); return; }
+    if (!isDR()) return show(pickCustom());
     if (S.mode === "recap") { if (qpos >= queue.length) return recapDone(); show(queue[qpos]); }
     else show(pickReview());
   }
@@ -238,6 +317,13 @@
     if (!cur) return;
     const open = hintOpen || phase === "done" || phase === "confirm";   // the answer is in: nothing left to hide
     $("hintbar").disabled = false; $("hintbar").setAttribute("aria-expanded", String(open));
+    if (cur.k.alg) {
+      $("case-name").textContent = open ? cur.k.name || `#${cur.k.no}` : "Hint";
+      $("case-opt").textContent = open ? cur.k.alg : "tap to show the alg";
+      $("case-opt").classList.toggle("casealg", open);
+      return;
+    }
+    $("case-opt").classList.remove("casealg");
     $("case-name").textContent = open ? `${cur.k.c} · ${cur.k.m} · ${label(cur.k)}` : "Hint";
     $("case-opt").textContent = open ? `DR in ${cur.d} · ${cur.k.t ? "ends in trigger" : "breaks rzp"}` : "tap to show the case, its length and type";
   }
@@ -245,6 +331,7 @@
   $("trig-info").addEventListener("click", () => { const h = $("trig-detail").hidden = !$("trig-detail").hidden; $("trig-info").setAttribute("aria-expanded", String(!h)); $("trig-info").blur(); });
   function status(msg, cls) { const t = $("status"); t.textContent = msg; t.className = cls; }
   function showSolutions(mine) {
+    if (cur.k.alg) { $("sols").innerHTML = `<button data-alg="${esc(cur.k.alg)}">${esc(cur.k.alg)}</button>`; return; }
     const list = cur.sols.map((s) => C.names(s));
     const min = minLen[cur.k.c];
     const tag = (s) => (isTrigger(s.split(" "), min) ? "trig" : "brk");
@@ -258,36 +345,102 @@
     if (b) { player.alg = b.dataset.alg; player.jumpToStart(); player.play(); mine = b.dataset.alg.split(" "); renderMoves(); }
   });
 
-  // ---- optional: tap the centre of a face to turn it clockwise
+  // ---- optional: turn the cube by swiping across a face, or tap a centre for a clockwise turn
+  // Swiping pushes the layer under your finger the way it moves: near an edge it is a face turn, along the line between
+  // two layers a wide turn, through the middle a slice. Dragging from outside the cube still turns the view.
   const FACES = [["R", 0, 1], ["L", 0, -1], ["U", 1, 1], ["D", 1, -1], ["F", 2, 1], ["B", 2, -1]];   // face, axis, side (cube spans +-0.5)
-  async function faceAt(cx, cy) {
-    const v = [...(await player.experimentalCurrentVantages())][0];
-    const cam = await v.camera();
+  let cam = null;
+  // The camera exists only once the player has drawn, so keep asking until it does. Hit tests need it synchronously.
+  const getCam = async (tries = 20) => {
+    try { const v = [...(await player.experimentalCurrentVantages())][0]; if (v) cam = await v.camera(); } catch {}
+    if (!cam && tries > 0) setTimeout(() => getCam(tries - 1), 250);
+  };
+  getCam();
+  function rayAt(cx, cy) {
     cam.updateMatrixWorld(true);
     const r = player.getBoundingClientRect();
     const x = ((cx - r.left) / r.width) * 2 - 1, y = -(((cy - r.top) / r.height) * 2 - 1);
     const a = new cam.position.constructor(x, y, 0.5).unproject(cam), o = cam.position;
-    const d = [a.x - o.x, a.y - o.y, a.z - o.z], oo = [o.x, o.y, o.z];
+    return { o: [o.x, o.y, o.z], d: [a.x - o.x, a.y - o.y, a.z - o.z] };
+  }
+  const onPlane = ({ o, d }, ax, sg) => {   // where the ray meets the plane of a face, or null
+    const dn = d[ax] * sg; if (dn >= 0) return null;   // facing away from the camera
+    const t = (0.5 - o[ax] * sg) / dn; if (t <= 0) return null;
+    return { t, pt: [0, 1, 2].map((i) => o[i] + t * d[i]) };
+  };
+  // The face under the pointer: { m, ax, sg, pt, centre }. A swipe may start a little outside the cube (a flick from a
+  // corner often does), so take the visible face the point is most inside, up to a margin of a fifth of a sticker.
+  function hitAt(cx, cy) {
+    if (!cam) return null;
+    const ray = rayAt(cx, cy);
     let best = null;
     for (const [m, ax, sg] of FACES) {
-      const dn = d[ax] * sg;
-      if (dn >= 0) continue;                       // facing away from the camera
-      const t = (0.5 - oo[ax] * sg) / dn;
-      if (t <= 0) continue;
-      const pt = [0, 1, 2].map((i) => oo[i] + t * d[i]), others = [0, 1, 2].filter((i) => i !== ax);
-      if (others.some((i) => Math.abs(pt[i]) > 0.5)) continue;
-      if (!best || t < best.t) best = { m, t, centre: others.every((i) => Math.abs(pt[i]) <= 1 / 6) };
+      const h = onPlane(ray, ax, sg); if (!h) continue;
+      const others = [0, 1, 2].filter((i) => i !== ax), over = Math.max(...others.map((i) => Math.abs(h.pt[i])));
+      if (over > 0.57) continue;
+      if (!best || over < best.over) best = { m, ax, sg, over, pt: h.pt, centre: over <= 1 / 6 };
     }
-    return best && best.centre ? best.m : null;
+    return best;
   }
+  const PLUS = "RUF", MINUS = "LDB", SLICE = "MES";
+  function swipeMove(h, cx, cy) {
+    const end = onPlane(rayAt(cx, cy), h.ax, h.sg); if (!end) return null;
+    const d = end.pt.map((v, i) => v - h.pt[i]);
+    const [a, b] = [0, 1, 2].filter((i) => i !== h.ax);
+    const dir = Math.abs(d[a]) >= Math.abs(d[b]) ? a : b;
+    if (Math.abs(d[dir]) < 0.06) return null;
+    // the layer turns about normal x direction; R, U and F are clockwise about -x, -y, -z
+    const A = 3 - h.ax - dir, s = h.sg * Math.sign(d[dir]) * ((dir - h.ax + 3) % 3 === 1 ? 1 : -1);
+    // layers meet at +-1/6. A band around each meeting line is a wide turn, the middle of the centre column a slice.
+    const c = (h.pt[A] + end.pt[A]) / 2, zone = Math.abs(c) > 0.245 ? "" : Math.abs(c) > 0.09 ? "w" : "slice";
+    let name, cw;
+    if (zone === "slice") { name = SLICE[A]; cw = A === 2 ? -1 : 1; }   // M follows L, E follows D, S follows F
+    else if (c > 0) { name = PLUS[A] + zone; cw = -1; }
+    else { name = MINUS[A] + zone; cw = 1; }
+    return name + (s === cw ? "" : "'");
+  }
+  const cubeEl = $("cube");
+  let sw = null;
+  cubeEl.addEventListener("pointerdown", (ev) => {
+    sw = null;
+    if (!cam) getCam(0);
+    if (!ev.isPrimary || !S.tap || !cur) return;
+    const h = hitAt(ev.clientX, ev.clientY);
+    if (!h) return;   // off the cube: the drag turns the view
+    ev.stopPropagation(); ev.preventDefault();
+    try { cubeEl.setPointerCapture(ev.pointerId); } catch {}
+    sw = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: performance.now(), h, fired: false };
+  }, true);
+  const fire = (s, cx, cy) => { const m = swipeMove(s.h, cx, cy); if (m && cur) { s.fired = true; turn(m); } };
+  cubeEl.addEventListener("pointermove", (ev) => {
+    if (!sw || ev.pointerId !== sw.id) return;
+    ev.stopPropagation();
+    if (!sw.fired && Math.hypot(ev.clientX - sw.x, ev.clientY - sw.y) >= 28) fire(sw, ev.clientX, ev.clientY);
+  }, true);
+  cubeEl.addEventListener("pointerup", (ev) => {
+    if (!sw || ev.pointerId !== sw.id) return;
+    ev.stopPropagation();
+    const s = sw; sw = null;
+    if (s.fired) return;
+    const dist = Math.hypot(ev.clientX - s.x, ev.clientY - s.y);
+    if (dist >= 10) fire(s, ev.clientX, ev.clientY);
+    else if (performance.now() - s.t < 600 && s.h.centre && cur) turn(s.h.m);
+  }, true);
+  cubeEl.addEventListener("pointercancel", () => { sw = null; }, true);
+
   const canonMine = () => C.canon(C.parse(mine.join(" ")));
+  const netCustom = () => Cube3.simplify(Cube3.parseSeq(mine.join(" ")));
   function renderMoves() {
-    const c = mine.length ? canonMine() : [];
-    $("mymoves").innerHTML = mine.length ? `<b>${c.length ? C.names(c) : "no net moves"}</b> <span>${c.length} move${c.length === 1 ? "" : "s"}</span>` : `<span>Tap the centre of a face to turn it clockwise.</span>`;
+    let shown = "", n = 0;
+    if (mine.length) { if (cur && cur.k.alg) { const q = netCustom(); n = q.length; shown = Cube3.text(q); } else { const q = canonMine(); n = q.length; shown = C.names(q); } }
+    $("mymoves").innerHTML = mine.length ? `<b>${shown || "no net moves"}</b> <span>${n} move${n === 1 ? "" : "s"}</span>`
+      : `<span>Swipe across a face: near an edge for a face turn, between two layers for a wide turn, through the middle for a slice. Tap a centre for a clockwise turn.</span>`;
   }
   function resetMoves() { mine = []; player.alg = ""; player.jumpToStart(); renderMoves(); if (phase === "solve") status("", ""); }
   function turn(m) {
+    if (!cur.k.alg && !/^[URFDLB]'?$/.test(m)) { status("Only face turns count in DR.", "info"); return; }
     mine.push(m); player.experimentalAddMove(m); renderMoves();
+    if (cur.k.alg) return turnCustom();
     if (phase === "study") {   // not timed: just say whether the moves reach DR
       if (!D.isDR(C.applySeq(cur.g, C.parse(mine.join(" "))))) { status("", ""); return; }
       const n = canonMine().length;
@@ -306,20 +459,21 @@
     finish(fast ? "fast" : "slow", text, ms);
     status(fast ? `DR in ${sol.length}, optimal, ${fmt(ms)}` : `DR in ${sol.length}, optimal, but ${fmt(ms)} is over the ${fmt(target())} target`, fast ? "hit" : "info");
   }
-  let down = null;
-  $("cube").addEventListener("pointerdown", (ev) => { down = ev.isPrimary ? { x: ev.clientX, y: ev.clientY, t: performance.now() } : null; }, true);
-  $("cube").addEventListener("pointerup", async (ev) => {
-    const d = down; down = null;
-    if (!d || !S.tap || !cur) return;
-    if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 8 || performance.now() - d.t > 600) return;   // a drag turns the view, not the cube
-    const m = await faceAt(ev.clientX, ev.clientY).catch(() => null);
-    if (m && cur) turn(m);
-  }, true);
-  $("cube").addEventListener("pointercancel", () => { down = null; }, true);
+  function turnCustom() {
+    const reached = cur.goal(Cube3.applySeq(cur.g, Cube3.parseSeq(mine.join(" "))));
+    const n = netCustom().length, word = (S.finish || "").trim() ? "Finish state reached" : "Solved";
+    if (phase === "study") { status(reached ? `${word} in ${n} moves.` : "", reached ? "hit" : ""); return; }
+    if (phase !== "solve") return;
+    status("", "");
+    if (!reached) return;
+    const ms = performance.now() - t0, fast = ms <= target();
+    finish(fast ? "fast" : "slow", cur.k.alg, ms);
+    status(fast ? `${word} in ${n} moves, ${fmt(ms)}` : `${word} in ${n} moves, but ${fmt(ms)} is over the ${fmt(target())} target`, fast ? "hit" : "info");
+  }
   const syncAuto = () => { $("toggle-auto").textContent = S.auto ? "Auto-next: on" : "Auto-next: off"; $("auto").checked = S.auto; };
   $("toggle-auto").addEventListener("click", () => { S.auto = !S.auto; saveSettings(); syncAuto(); });
   $("auto").addEventListener("change", syncAuto);
-  const syncTap = () => { $("toggle-tap").textContent = S.tap ? "Tap to turn: on" : "Tap to turn: off"; $("moverow").hidden = !S.tap; };
+  const syncTap = () => { $("toggle-tap").textContent = S.tap ? "Swipe to turn: on" : "Swipe to turn: off"; $("moverow").hidden = !S.tap; if (S.tap) getCam(); };
   $("toggle-tap").addEventListener("click", () => { S.tap = !S.tap; saveSettings(); resetMoves(); syncTap(); });
   $("reset-moves").addEventListener("click", resetMoves);
 
@@ -355,13 +509,19 @@
     const attempt = { ts: Date.now(), id: cur.k.id, result, ms: Math.round(ms), sol: text };
     Store.record({ ...row }, attempt).catch(() => status("Could not save this result on the device.", "warn"));
     log.unshift({ ...attempt });
-    if (S.mode === "recap" && !cur.fromList) { if (result === "miss") misses.push(cur.k); qpos++; }
+    if (isDR() && S.mode === "recap" && !cur.fromList) { if (result === "miss") misses.push(cur.k); qpos++; }
     showCase(); showSolutions(text); renderActions(); renderStats(); renderSet();
     const id = cur.k.id;
     if (result === "fast" && S.auto) advance = setTimeout(() => { if (phase === "done" && cur && cur.k.id === id) nextCase(); }, 1100);
   }
   function found() {
     if (phase !== "solve") return;
+    if (cur.k.alg) {   // custom: no check against a list, the time is the result
+      const ms = performance.now() - t0, fast = ms <= target();
+      finish(fast ? "fast" : "slow", cur.k.alg, ms);
+      status(fast ? `Done in ${fmt(ms)}` : `${fmt(ms)}, over the ${fmt(target())} target`, fast ? "hit" : "info");
+      return;
+    }
     frozen = performance.now() - t0; phase = "confirm";
     showCase(); showSolutions(); renderActions();
     status("Was your solution one of these?", "info");
@@ -378,7 +538,7 @@
   function giveUp() {
     if (phase !== "solve" && phase !== "confirm") return;
     const ms = phase === "confirm" ? frozen : performance.now() - t0;
-    finish("miss", "", ms); status("These are the optimal ones. Counted as a miss.", "info");
+    finish("miss", cur.k.alg || "", ms); status(cur.k.alg ? "This is the alg. Counted as a miss." : "These are the optimal ones. Counted as a miss.", "info");
   }
   $("actions").addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-act]"); if (!b) return;
@@ -403,8 +563,19 @@
       const cls = [`s-${st}`, cur && cur.k === k ? "cur" : "", r && r.due <= now ? "due" : "", r && r.last > target() ? "slow" : ""].join(" ");
       const sub = !r ? "new" : r.last ? fmt(r.last) : "missed";
       const tip = !r ? "Not seen yet" : `Seen ${r.n}×, missed ${r.fails}×, ${r.due <= now ? "due now" : "due in " + gap(r.due - now)}`;
-      return `<button class="${cls}" data-id="${k.id}" title="${tip}">${S.upto ? `${k.m}·` : ""}${label(k)}<em>${sub}</em></button>`;
+      const name = k.alg ? esc(`${k.name ? k.name + ": " : ""}${k.alg}. `) : "";
+      return `<button class="${cls}" data-id="${k.id}" title="${name}${tip}">${S.upto && !k.alg ? `${k.m}·` : ""}${label(k)}<em>${sub}</em></button>`;
     }).join("");
+    if (!isDR()) {
+      const n = set.length;
+      $("q-pos").textContent = !n ? "–" : S.order === "review" ? dueN : S.order === "order" ? `${((opos - 1 + n) % n) + 1} / ${n}` : S.order === "shuffle" ? `${dpos} / ${deck.length || n}` : n;
+      $("q-label").textContent = S.order === "review" ? "due" : S.order === "random" ? "algs" : S.order === "order" ? "in order" : "this round";
+      $("mode-note").textContent = {
+        shuffle: "Every alg once in a random order, then a new order.", order: "The algs in the order you entered them, then from the top again.",
+        random: "Any alg each time, never the same one twice in a row.", review: `Due algs first, then new ones, at most ${LEARNING_AT_ONCE} being learned at a time. A miss comes back in a minute.`,
+      }[S.order];
+      return;
+    }
     if (S.mode === "recap") {
       $("q-pos").textContent = queue.length ? `${Math.min(qpos + (phase === "solve" || phase === "confirm" ? 1 : 0), queue.length)} / ${queue.length}` : "–";
       $("q-label").textContent = "recap";
@@ -419,11 +590,15 @@
     $("mode-recap").setAttribute("aria-pressed", S.mode === "recap");
   }
   function renderStats() {
-    const rows = log.slice(0, 60), good = rows.filter((r) => r.result !== "miss");
+    const rows = log.filter((r) => String(r.id).startsWith("a:") !== isDR()).slice(0, 60), good = rows.filter((r) => r.result !== "miss");
     $("s-cases").textContent = rows.length;
     $("s-opt").textContent = rows.length ? `${Math.round((100 * good.length) / rows.length)}%` : "–";
     $("s-time").textContent = good.length ? fmt(good.reduce((t, r) => t + r.ms, 0) / good.length) : "–";
     $("hist").innerHTML = rows.map((r) => {
+      if (String(r.id).startsWith("a:")) {
+        const k = customById.get(String(r.id)), alg = k ? k.alg : r.sol || "";
+        return `<div class="${r.result === "fast" ? "ok" : r.result}"><span>${k ? esc(label(k)) : "old"}</span><span>${alg ? alg.split(" ").length : ""}</span><span title="${esc(alg)}">${esc(k && k.name ? k.name : alg)}</span><em>${fmt(r.ms)}</em></div>`;
+      }
       const k = caseById.get(String(r.id)); if (!k) return "";
       return `<div class="${r.result === "fast" ? "ok" : r.result}"><span>${k.c} #${k.no}</span><span>${k.m}</span><span>${r.result === "miss" ? "missed" : r.result === "slow" ? "slow" : "fast"}</span><em>${fmt(r.ms)}</em></div>`;
     }).join("") || `<div class="empty">Answered cases show up here, newest first.</div>`;
@@ -432,7 +607,7 @@
   // ---- controls
   function changeSet() {
     buildSet(); saveSettings(); recent = [];
-    if (S.mode === "recap") startRecap(set);
+    if (isDR() && S.mode === "recap") startRecap(set);
     wipeArmed = false; $("wipe-note").textContent = "";
     idle();
   }
@@ -445,12 +620,21 @@
   $("upto").addEventListener("change", () => { S.upto = $("upto").checked; changeSet(); });
   $("mode-review").addEventListener("click", () => { S.mode = "review"; saveSettings(); idle(); });
   $("mode-recap").addEventListener("click", () => { S.mode = "recap"; saveSettings(); startRecap(set); idle(); });
+  $("order").value = S.order;
+  $("order").addEventListener("change", () => { S.order = $("order").value; deck = []; dpos = 0; opos = 0; saveSettings(); idle(); });
+  function syncApp() {
+    $("app-mode").value = S.app;
+    $("dr-pane").hidden = !isDR(); $("custom-pane").hidden = isDR();
+    $("mode-seg").hidden = !isDR(); $("dr-settings").hidden = !isDR();
+    if (isDR()) openEditor(false); else if (!CUSTOM.length) openEditor(true);
+  }
+  $("app-mode").addEventListener("change", () => { S.app = $("app-mode").value; syncApp(); changeSet(); renderStats(); });
   $("chips").addEventListener("click", (ev) => {
     const b = ev.target.closest("button"); if (!b) return;
     b.blur();
     const up = () => window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     if (phase === "solve" || phase === "confirm") { status("Finish or give up this case before opening another from the list.", "info"); up(); return; }
-    study(caseById.get(b.dataset.id)); up();
+    study(caseById.get(b.dataset.id) || customById.get(b.dataset.id)); up();
   });
 
   let wipeArmed = false;
@@ -481,10 +665,10 @@
     try {
       const d = JSON.parse(await f.text());
       if (d.app !== "dr-memoriser" || !Array.isArray(d.progress) || !Array.isArray(d.attempts)) throw new Error("This is not a DR Memoriser backup.");
-      const rows = d.progress.filter((r) => caseById.has(String(r.id)) && (!prog[r.id] || r.ts > prog[r.id].ts)).map((r) => ({ ...r, id: String(r.id) }));
-      await Store.restore({ progress: rows, attempts: d.attempts.filter((a) => caseById.has(String(a.id))) });
+      const rows = d.progress.filter((r) => (caseById.has(String(r.id)) || String(r.id).startsWith("a:")) && (!prog[r.id] || r.ts > prog[r.id].ts)).map((r) => ({ ...r, id: String(r.id) }));
+      await Store.restore({ progress: rows, attempts: d.attempts.filter((a) => caseById.has(String(a.id)) || String(a.id).startsWith("a:")) });
       for (const r of rows) prog[r.id] = r;
-      log = (await Store.recent(60)).map((a) => ({ ...a }));
+      log = (await Store.recent(300)).map((a) => ({ ...a }));
       renderStats(); renderSet();
       $("backup-note").textContent = `Restored ${rows.length} cases (newer than what is on this device).`;
     } catch (e) { $("backup-note").textContent = "Could not restore: " + (e.message || e); }
@@ -511,9 +695,9 @@
   });
 
   // ---- start
-  fillClasses(); fillTypes(); fillLengths(); buildSet(); syncScr(); syncTap(); syncAuto();
+  fillClasses(); fillTypes(); fillLengths(); syncApp(); buildSet(); syncScr(); syncTap(); syncAuto();
   if (S.mode === "recap") startRecap(set);
-  log = (await Store.recent(60)).map((a) => ({ ...a }));
+  log = (await Store.recent(300)).map((a) => ({ ...a }));
   renderStats();
   idle();
 

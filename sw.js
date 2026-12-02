@@ -5,7 +5,7 @@ const VERSION = "v2";
 const CACHE = "dr-memoriser-" + VERSION;
 const ASSETS = [
   "./", "index.html", "style.css", "app.js", "store.js", "manifest.webmanifest",
-  "lib/cubing-twisty.js", "lib/eo_core.js", "lib/dr_core.js", "lib/db-worker.js",
+  "lib/cubing-twisty.js", "lib/eo_core.js", "lib/dr_core.js", "lib/cube3.js", "lib/db-worker.js",
   "lib/sqlite/index.mjs", "lib/sqlite/sqlite3.wasm", "data/cases.json",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
 ];

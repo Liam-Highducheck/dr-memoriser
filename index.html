@@ -19,8 +19,8 @@
 <body>
 <div class="app">
   <header class="navbar">
-    <div class="nav-side"></div>
-    <h1>DR Memoriser</h1>
+    <div class="nav-side"><select id="app-mode" aria-label="What to train"><option value="custom">Custom</option><option value="dr">DR</option></select></div>
+    <h1>Memoriser</h1>
     <div class="nav-side right">
       <button class="icon" id="open-info" aria-label="About">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
@@ -32,6 +32,31 @@
   </header>
 
   <main>
+    <section id="custom-pane" class="custompane" hidden>
+      <div class="pickrow">
+        <label>Order <select id="order" aria-label="Order">
+          <option value="shuffle">Shuffle (each once, then reshuffle)</option>
+          <option value="order">In order</option>
+          <option value="random">Random</option>
+          <option value="review">Spaced review</option>
+        </select></label>
+        <button id="edit-algs" class="linkbtn" type="button" aria-expanded="false" aria-controls="editor">Edit algs</button>
+        <span class="count" id="c-count"></span>
+      </div>
+      <div class="editor" id="editor" hidden>
+        <label class="field">Algorithms, one per line. Text after // is a name.
+          <textarea id="algs" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="R U R' U' R' F R2 U' R' U' R U R' F' // T perm&#10;F R U' R' U' R U R' F' R U R' U' R' F R F' // Y perm"></textarea></label>
+        <label class="field">Finish state: what the cube looks like after the alg. Empty means solved.
+          <input id="finish" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="<U, R U R' U' R' F R2 U' R' U' R U R' F'>"></label>
+        <label class="field"><span>After the case, e.g. <code>&lt;U&gt;</code> for a random AUF</span>
+          <input id="after" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="<U>"></label>
+        <p class="note">Plain moves are applied as written. <code>&lt;a, b, c&gt;</code> is any combination of those sequences, <code>[a, b]</code> is one of them. The scramble is a random finish state, then the alg undone, then the "after" moves. Any finish state counts as done when you turn the cube.</p>
+        <p class="note" id="editor-msg" role="status"></p>
+        <div class="btnrow"><button id="save-algs" class="primary" type="button">Save</button><button id="cancel-algs" type="button">Cancel</button></div>
+      </div>
+    </section>
+
+    <section id="dr-pane">
     <div class="pickrow">
       <label>Class <select id="cls" aria-label="Case class"></select></label>
       <label>Type <select id="type" aria-label="Ending"></select></label>
@@ -45,6 +70,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
       </button></div>
     <p class="note" id="trig-detail" hidden></p>
+    </section>
 
     <div class="stat">
       <div class="pos"><b id="q-pos">–</b> <span id="q-label"></span></div>
@@ -53,7 +79,7 @@
     <button class="caseline" id="hintbar" type="button" aria-expanded="false" disabled><b id="case-name">Loading cases…</b><span id="case-opt"></span></button>
 
     <div id="cube" aria-label="The case on a 3D cube. Drag to turn it."></div>
-    <div class="scrrow"><button id="toggle-scr" class="linkbtn">Show scramble</button><button id="toggle-tap" class="linkbtn">Tap to turn: off</button><button id="toggle-auto" class="linkbtn">Auto-next: off</button></div>
+    <div class="scrrow"><button id="toggle-scr" class="linkbtn">Show scramble</button><button id="toggle-tap" class="linkbtn">Swipe to turn: off</button><button id="toggle-auto" class="linkbtn">Auto-next: off</button></div>
     <div class="moverow" id="moverow" hidden><div id="mymoves"></div><button id="reset-moves">Reset</button></div>
     <p id="scramble" hidden></p>
     <div id="status" role="status"></div>
@@ -63,7 +89,7 @@
     <div class="divider"></div>
 
     <section class="setpanel" aria-label="Case set">
-      <div class="seg" role="group" aria-label="Mode">
+      <div class="seg" id="mode-seg" role="group" aria-label="Mode">
         <button id="mode-review" aria-pressed="true">Spaced review</button>
         <button id="mode-recap" aria-pressed="false">Recap: each once</button>
       </div>
@@ -85,7 +111,7 @@
     </section>
   </main>
 
-  <footer>v1.4.0</footer>
+  <footer>v2.0.0</footer>
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
@@ -95,10 +121,12 @@
   <label class="row">Open the hint bar for each new case <input type="checkbox" id="show-len"></label>
   <label class="row">Go to the next case after a fast answer <input type="checkbox" id="auto"></label>
   <label class="row">Show back faces on the cube <input type="checkbox" id="back"></label>
-  <h3>Scramble</h3>
+  <div id="dr-settings" class="drawer-group">
+  <h3>DR scramble</h3>
   <label class="row">Random DR moves before the case (hides the answer) <input type="checkbox" id="rand-dr"></label>
   <label class="row">Random mirror <input type="checkbox" id="rand-mirror"></label>
   <label class="row">Random U/D turn after the case <input type="checkbox" id="rand-ud"></label>
+  </div>
   <h3>Your data</h3>
   <p class="note" id="store-note"></p>
   <div class="btnrow">
@@ -113,8 +141,10 @@
 
 <dialog id="info">
   <h2>How it works</h2>
-  <p>Pick a class and a number of moves. The page shows a DR case as a scramble and as a cube you can drag around. Find a solution that reaches DR, then press <b>Found it</b> to stop the clock and check it against the optimal ones.</p>
-  <p>With <b>Tap to turn</b> on, tap the centre of a face to turn it clockwise. Your moves are listed under the cube, and reaching an optimal DR stops the timer and grades the answer for you. A longer DR keeps the clock running so you can reset and retry. Drag anywhere else to turn the view.</p>
+  <p>Choose <b>Custom</b> or <b>DR</b> at the top left.</p>
+  <p><b>Custom</b> trains your own algorithms. Press <b>Edit algs</b> and enter one per line. The cube is set up so that your alg solves it to a <b>finish state</b>, which you can make random so the case doesn't look close to solved. For OLL with a random PLL afterwards, use a finish state like <code>&lt;U, T perm, Ua perm&gt;</code> written out in moves. <b>Shuffle</b> shows every alg once in a random order before repeating.</p>
+  <p><b>DR</b>: pick a class and a number of moves. Find a solution that reaches DR, then press <b>Found it</b> to stop the clock and check it against the optimal ones.</p>
+  <p>With <b>Swipe to turn</b> on, flick across a face to turn a layer, as if pushing it with your finger. Swipe near an edge for a face turn (R), along the line between two layers for a wide turn (Rw), and through the middle for a slice (M). The other direction gives the prime. Tapping a centre turns that face clockwise. Drag from outside the cube to turn the view. Reaching the goal stops the timer by itself. In DR, a longer DR keeps the clock running so you can reset and retry.</p>
   <p>Nothing starts until you press <b>Start</b> or <b>Next</b>, including after changing the class or length. Auto-next is off by default, so you can look over the other solutions first. You can keep turning the cube, and use Reset, after the timer has stopped.</p>
   <p>The bar above the cube is a <b>hint</b>: tap it to show the case, its length and whether it breaks the rzp. Tap a case in the list below the cube, once the timer has stopped, to put it on the cube without timing it. You can solve it there, tap <b>Show solutions</b>, or press <b>Time it</b> to run it against the clock.</p>
   <p><b>Spaced review</b> shows cases that are due, then new ones, and brings a missed case back within a minute. <b>Recap</b> shows every case in the set exactly once.</p>
@@ -125,6 +155,7 @@
 
 <script src="lib/eo_core.js"></script>
 <script src="lib/dr_core.js"></script>
+<script src="lib/cube3.js"></script>
 <script src="lib/cubing-twisty.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>

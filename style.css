@@ -149,3 +149,15 @@ button.icon-sm { width: 36px; min-height: 36px; padding: 0; border-radius: 99px;
 button.icon-sm:hover { background: var(--btn); color: var(--ink); }
 button.icon-sm[aria-expanded="true"] { color: var(--accent); }
 button.icon-sm svg { width: 18px; height: 18px; }
+
+#app-mode { min-height: 36px; padding: 4px 8px; font-weight: 600; }
+.custompane { display: grid; gap: 10px; }
+.editor { display: grid; gap: 10px; padding: 12px; background: var(--bg2); border-radius: 8px; }
+.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.field textarea, .field input { width: 100%; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--ink); font-family: var(--mono); font-size: 14px; }
+.field textarea { resize: vertical; min-height: 140px; line-height: 1.5; }
+code { font-family: var(--mono); font-size: .95em; }
+#editor-msg.err { color: var(--miss); }
+#editor-msg.ok { color: var(--hit); }
+.casealg { font-family: var(--mono); }
+.hist span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
