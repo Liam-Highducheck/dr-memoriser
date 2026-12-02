@@ -34,6 +34,10 @@
   <main>
     <section id="custom-pane" class="custompane" hidden>
       <div class="pickrow">
+        <label>Set <select id="set-pick" aria-label="Alg set"></select></label>
+        <button id="new-set" class="linkbtn" type="button">New set</button>
+      </div>
+      <div class="pickrow">
         <label>Order <select id="order" aria-label="Order">
           <option value="shuffle">Shuffle (each once, then reshuffle)</option>
           <option value="order">In order</option>
@@ -44,6 +48,8 @@
         <span class="count" id="c-count"></span>
       </div>
       <div class="editor" id="editor" hidden>
+        <label class="field">Set name
+          <input id="set-name" type="text" maxlength="60" autocomplete="off" placeholder="OLL"></label>
         <label class="field">Algorithms, one per line. Text after // is a name.
           <textarea id="algs" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="R U R' U' R' F R2 U' R' U' R U R' F' // T perm&#10;F R U' R' U' R U R' F' R U R' U' R' F R F' // Y perm"></textarea></label>
         <label class="field">Finish state: what the cube looks like after the alg. Empty means solved.
@@ -53,6 +59,7 @@
         <p class="note">Plain moves are applied as written. <code>&lt;a, b, c&gt;</code> is any combination of those sequences, <code>[a, b]</code> is one of them. The scramble is a random finish state, then the alg undone, then the "after" moves. Any finish state counts as done when you turn the cube.</p>
         <p class="note" id="editor-msg" role="status"></p>
         <div class="btnrow"><button id="save-algs" class="primary" type="button">Save</button><button id="cancel-algs" type="button">Cancel</button></div>
+        <div class="btnrow"><button id="delete-set" class="danger" type="button">Delete set</button></div>
       </div>
     </section>
 
@@ -111,7 +118,7 @@
     </section>
   </main>
 
-  <footer>v2.0.0</footer>
+  <footer>v2.1.0</footer>
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
@@ -121,6 +128,10 @@
   <label class="row">Open the hint bar for each new case <input type="checkbox" id="show-len"></label>
   <label class="row">Go to the next case after a fast answer <input type="checkbox" id="auto"></label>
   <label class="row">Show back faces on the cube <input type="checkbox" id="back"></label>
+  <label class="row">Turn speed <select id="tps" aria-label="Turn speed">
+    <option value="5">5 TPS</option><option value="10">10 TPS</option><option value="20">20 TPS</option>
+    <option value="0">Instant</option><option value="custom">Custom</option></select></label>
+  <label class="row" id="tps-custom-row" hidden>Custom speed <span><input type="number" id="tps-custom" min="0.5" max="100" step="0.5" inputmode="decimal"> TPS</span></label>
   <div id="dr-settings" class="drawer-group">
   <h3>DR scramble</h3>
   <label class="row">Random DR moves before the case (hides the answer) <input type="checkbox" id="rand-dr"></label>

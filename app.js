@@ -7,7 +7,7 @@
   const STEPS = [1, 10, 60, 480, 1440, 4320, 10080, 23040, 50400].map((m) => m * MIN);
   const LEARNING_AT_ONCE = 8;
   const DEFAULTS = { cls: "4c4e", len: 4, type: "all", upto: false, mode: "review", target: 10, showLen: false, auto: false, back: false, showScr: false, tap: false, randDR: true, randMirror: false, randUD: false,
-    app: "custom", algs: "", finish: "", after: "", order: "shuffle" };
+    app: "custom", algs: "", finish: "", after: "", order: "shuffle", tps: 10, tpsCustom: false };
   const S = { ...DEFAULTS };
 
   // ---- load cases, open storage
@@ -47,9 +47,12 @@
   const C = Cube, D = DR(C);
 
   // ---- 3D cube
+  // Turn speed. cubing.js takes 500 ms / tempoScale for a move added by hand and 1000 ms / tempoScale for a quarter turn
+  // of a played alg, so each gets its own scale. tps 0 = instant.
+  const tempo = (kind) => (!(S.tps > 0) ? 1e4 : kind === "add" ? S.tps / 2 : S.tps);
   const player = new window.__cubing.TwistyPlayer({
     puzzle: "3x3x3", visualization: "3D", controlPanel: "none", background: "none", hintFacelets: "none",
-    backView: S.back ? "top-right" : "none", experimentalDragInput: "auto", tempoScale: 1.4,
+    backView: S.back ? "top-right" : "none", experimentalDragInput: "auto", tempoScale: tempo("add"),
   });
   $("cube").appendChild(player);
 
@@ -68,6 +71,25 @@
   bind("target", "target", true); bind("show-len", "showLen"); bind("auto", "auto"); bind("back", "back");
   bind("rand-dr", "randDR"); bind("rand-mirror", "randMirror"); bind("rand-ud", "randUD");
   const target = () => S.target * 1000;
+  function syncTps() {
+    const preset = !S.tpsCustom && [5, 10, 20, 0].includes(S.tps);
+    $("tps").value = preset ? String(S.tps) : "custom";
+    $("tps-custom-row").hidden = preset;
+    $("tps-custom").value = S.tps > 0 ? S.tps : 10;
+  }
+  $("tps").addEventListener("change", () => {
+    const v = $("tps").value;
+    if (v === "custom") { S.tpsCustom = true; if (!(S.tps > 0)) S.tps = 10; }
+    else { S.tpsCustom = false; S.tps = +v; }
+    saveSettings(); syncTps(); player.tempoScale = tempo("add");
+    if (v === "custom") $("tps-custom").focus();
+  });
+  $("tps-custom").addEventListener("change", () => {
+    const v = +$("tps-custom").value;
+    S.tps = v > 0 ? Math.min(100, Math.max(0.5, v)) : 10;
+    saveSettings(); syncTps(); player.tempoScale = tempo("add");
+  });
+  syncTps();
   const openDrawer = () => { $("scrim").hidden = false; $("drawer").hidden = false; $("close-settings").focus(); };
   const closeDrawer = () => { $("scrim").hidden = true; $("drawer").hidden = true; };
   $("open-settings").addEventListener("click", openDrawer);
@@ -152,17 +174,28 @@
     return { errors, cases, fin, aft };
   }
   function useCustom(r) { CUSTOM = r.cases; customById = new Map(CUSTOM.map((k) => [k.id, k])); FIN = r.fin; AFT = r.aft; deck = []; dpos = 0; opos = 0; }
-  {
-    const r = compileCustom(S.algs, S.finish, S.after);
+  // Named sets: S.sets holds each set's name, algs, finish state and after moves. S.setId is the one being trained.
+  if (!Array.isArray(S.sets) || !S.sets.length) S.sets = [{ id: "s1", name: "My algs", algs: S.algs || "", finish: S.finish || "", after: S.after || "" }];
+  delete S.algs; delete S.finish; delete S.after;
+  if (!S.sets.some((x) => x.id === S.setId)) S.setId = S.sets[0].id;
+  const cs = () => S.sets.find((x) => x.id === S.setId);
+  function loadSet() {
+    const x = cs(), r = compileCustom(x.algs, x.finish, x.after);
     if (r.errors.length) { r.fin = r.fin.error ? Cube3.compile("") : r.fin; r.aft = r.aft.error ? Cube3.compile("") : r.aft; }
     useCustom(r);
   }
-  const finishNote = (fin) => !(S.finish || "").trim() ? "Finish state: solved." : fin.exact
+  loadSet();
+  function fillSets() {
+    $("set-pick").innerHTML = S.sets.map((x) => `<option value="${esc(x.id)}">${esc(x.name || "Untitled")}</option>`).join("");
+    $("set-pick").value = S.setId;
+  }
+  const finishNote = (fin) => !(cs().finish || "").trim() ? "Finish state: solved." : fin.exact
     ? `Finish state: ${fin.size} position${fin.size === 1 ? "" : "s"}, any of them counts as done.`
     : "Finish state: too many positions to list, so only the one drawn for each case counts as done when you turn the cube.";
   function openEditor(open) {
     $("editor").hidden = !open; $("edit-algs").setAttribute("aria-expanded", String(open));
-    if (open) { $("algs").value = S.algs; $("finish").value = S.finish; $("after").value = S.after; $("editor-msg").textContent = CUSTOM.length ? finishNote(FIN) : ""; $("editor-msg").className = "note"; }
+    delArmed = false; $("delete-set").textContent = "Delete set"; $("delete-set").disabled = S.sets.length < 2;
+    if (open) { const x = cs(); $("set-name").value = x.name; $("algs").value = x.algs; $("finish").value = x.finish; $("after").value = x.after; $("editor-msg").textContent = CUSTOM.length ? finishNote(FIN) : ""; $("editor-msg").className = "note"; }
   }
   $("edit-algs").addEventListener("click", () => openEditor($("editor").hidden));
   $("cancel-algs").addEventListener("click", () => openEditor(false));
@@ -173,10 +206,25 @@
       const r = compileCustom($("algs").value, $("finish").value, $("after").value);
       if (r.errors.length) { msg.textContent = r.errors.slice(0, 6).join(" · "); msg.className = "note err"; return; }
       if (!r.cases.length) { msg.textContent = "Add at least one algorithm."; msg.className = "note err"; return; }
-      S.algs = $("algs").value; S.finish = $("finish").value; S.after = $("after").value;
-      useCustom(r); openEditor(false); changeSet();
+      Object.assign(cs(), { name: $("set-name").value.trim() || "Untitled", algs: $("algs").value, finish: $("finish").value, after: $("after").value });
+      useCustom(r); openEditor(false); fillSets(); changeSet();
       status(`Saved ${r.cases.length} alg${r.cases.length === 1 ? "" : "s"}. ${finishNote(FIN)}`, "info");
     }, 20);
+  });
+  $("set-pick").addEventListener("change", () => { S.setId = $("set-pick").value; loadSet(); openEditor(!CUSTOM.length); changeSet(); renderStats(); });
+  $("new-set").addEventListener("click", () => {
+    let n = S.sets.length + 1; while (S.sets.some((x) => x.name === `Set ${n}`)) n++;
+    const id = "s" + Date.now().toString(36);
+    S.sets.push({ id, name: `Set ${n}`, algs: "", finish: "", after: "" });
+    S.setId = id; loadSet(); fillSets(); changeSet(); openEditor(true); $("set-name").focus(); $("set-name").select();
+  });
+  let delArmed = false;
+  $("delete-set").addEventListener("click", () => {
+    if (S.sets.length < 2) return;
+    if (!delArmed) { delArmed = true; $("delete-set").textContent = `Press again to delete "${cs().name}"`; return; }
+    S.sets = S.sets.filter((x) => x.id !== S.setId); S.setId = S.sets[0].id;
+    loadSet(); fillSets(); openEditor(false); changeSet(); renderStats();
+    status("Set deleted. Progress on its algs is kept, in case they are in another set.", "info");
   });
   function pickCustom() {
     const n = set.length, last = cur && cur.k;
@@ -342,7 +390,7 @@
   }
   $("sols").addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-alg]");
-    if (b) { player.alg = b.dataset.alg; player.jumpToStart(); player.play(); mine = b.dataset.alg.split(" "); renderMoves(); }
+    if (b) { player.alg = b.dataset.alg; player.jumpToStart(); player.tempoScale = tempo("play"); player.play(); mine = b.dataset.alg.split(" "); renderMoves(); }
   });
 
   // ---- optional: turn the cube by swiping across a face, or tap a centre for a clockwise turn
@@ -439,7 +487,7 @@
   function resetMoves() { mine = []; player.alg = ""; player.jumpToStart(); renderMoves(); if (phase === "solve") status("", ""); }
   function turn(m) {
     if (!cur.k.alg && !/^[URFDLB]'?$/.test(m)) { status("Only face turns count in DR.", "info"); return; }
-    mine.push(m); player.experimentalAddMove(m); renderMoves();
+    mine.push(m); player.tempoScale = tempo("add"); player.experimentalAddMove(m); renderMoves();
     if (cur.k.alg) return turnCustom();
     if (phase === "study") {   // not timed: just say whether the moves reach DR
       if (!D.isDR(C.applySeq(cur.g, C.parse(mine.join(" "))))) { status("", ""); return; }
@@ -461,7 +509,7 @@
   }
   function turnCustom() {
     const reached = cur.goal(Cube3.applySeq(cur.g, Cube3.parseSeq(mine.join(" "))));
-    const n = netCustom().length, word = (S.finish || "").trim() ? "Finish state reached" : "Solved";
+    const n = netCustom().length, word = (cs().finish || "").trim() ? "Finish state reached" : "Solved";
     if (phase === "study") { status(reached ? `${word} in ${n} moves.` : "", reached ? "hit" : ""); return; }
     if (phase !== "solve") return;
     status("", "");
@@ -695,7 +743,7 @@
   });
 
   // ---- start
-  fillClasses(); fillTypes(); fillLengths(); syncApp(); buildSet(); syncScr(); syncTap(); syncAuto();
+  fillClasses(); fillTypes(); fillLengths(); fillSets(); syncApp(); buildSet(); syncScr(); syncTap(); syncAuto();
   if (S.mode === "recap") startRecap(set);
   log = (await Store.recent(300)).map((a) => ({ ...a }));
   renderStats();
